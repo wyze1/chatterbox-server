@@ -26,6 +26,7 @@ HERE = Path(__file__).parent
 PORT = int(os.environ.get("CB_PORT", "8771"))
 EXAG = float(os.environ.get("CB_EXAGGERATION", "0.5"))
 CFG = float(os.environ.get("CB_CFG", "0.5"))
+PITCH = float(os.environ.get("CB_PITCH", "0"))     # semitones, e.g. -2 for a deeper voice (length is kept)
 LOCK = threading.Lock()
 
 print("loading Chatterbox on CPU (first run downloads the model, a few GB)...", flush=True)
@@ -48,9 +49,11 @@ def synth(text, voice, speed):
     buf = io.BytesIO()
     torchaudio.save(buf, wav.cpu(), MODEL.sr, format="wav")
     data = buf.getvalue()
-    if abs(speed - 1.0) > 0.01:
-        sp = min(2.0, max(0.5, speed))
-        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-af", f"atempo={sp}",
+    f = 2 ** (PITCH / 12.0)
+    if abs(speed - 1.0) > 0.01 or abs(f - 1.0) > 0.001:
+        sp = min(2.0, max(0.5, speed / f))   # asetrate changes pitch and length; atempo puts the length back, then applies speed
+        af = (f"asetrate={int(MODEL.sr * f)},aresample={MODEL.sr}," if abs(f - 1.0) > 0.001 else "") + f"atempo={sp}"
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-af", af,
                             "-f", "wav", "pipe:1"], input=data, capture_output=True)
         if r.returncode == 0 and r.stdout:
             data = r.stdout
